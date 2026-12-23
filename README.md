@@ -7,6 +7,12 @@
 > * a fix for the video glitch after about 33 minutes
 > * AA no longer covers the parking camera; iDrive and MENU fixes
 >
+> **Thanks to everyone whose work we borrowed from:**
+> * [josemalm32](https://github.com/josemalm32/bmw-cic-androidauto) and its contributors: the whole Android Auto plugin this is built on
+> * [Pedro98XX/bmw-cic-hud-carplay](https://github.com/Pedro98XX/bmw-cic-hud-carplay): found and documented how to draw arrows on the E60 HUD; without them we would still be digging
+> * [m-zeb](https://github.com/m-zeb) ([cluster arrows, PR 36](https://github.com/wdijahah/bmw-cic-mmi/pull/36)) and [JayJay3071/nbt-android-auto](https://github.com/JayJay3071/nbt-android-auto) (HUD documentation), which that work builds on
+> * [wdijahah/bmw-cic-mmi](https://github.com/wdijahah/bmw-cic-mmi): the CIC plugin work behind the HUD project, and the `nosvs` idea we tried for the microphone
+>
 > Tested on one car, on the road. Microphone: not working yet, see [docs/MICROPHONE-E61.md](docs/MICROPHONE-E61.md).
 >
 > 🇺🇦 Сірий Одесит і брат Клод сіли й зібрали робочу збірку Android Auto для BMW E61 з проєкцією стрілок на HUD.
