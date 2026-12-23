@@ -9,6 +9,8 @@
 >
 > Tested on one car, on the road. Microphone: not working yet, see [docs/MICROPHONE-E61.md](docs/MICROPHONE-E61.md).
 >
+> 🇺🇦 Сірий Одесит і брат Клод сіли й зібрали робочу збірку Android Auto для BMW E61 з проєкцією стрілок на HUD.
+>
 > По-русски: Серый Одессит и брат Клод сели и собрали рабочую сборку Android Auto для BMW E61 с проекцией на HUD.
 
 Native HMI plugin that runs **wired Android Auto** on the screen of a BMW with a
