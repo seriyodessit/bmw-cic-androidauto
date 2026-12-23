@@ -9,7 +9,7 @@
 >
 > Tested on one car, on the road. Microphone: not working yet, see [docs/MICROPHONE-E61.md](docs/MICROPHONE-E61.md).
 >
-> 🇷🇺 Серый Одессит и брат Клод сели и собрали рабочую сборку Android Auto для BMW E61 с проекцией на HUD.
+> По-русски: Серый Одессит и брат Клод сели и собрали рабочую сборку Android Auto для BMW E61 с проекцией на HUD.
 
 Native HMI plugin that runs **wired Android Auto** on the screen of a BMW with a
 **CIC HIGH** head unit (SuperH SH4, QNX 6.3.2). No extra hardware: it uses the CIC's
