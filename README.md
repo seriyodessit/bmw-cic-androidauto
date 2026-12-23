@@ -22,6 +22,19 @@ own video DSP (TI DM642) for decoding, the car's audio path and the iDrive contr
 Known issues: occasional short audio cuts or video freezes when the DSP is at 100%
 (maps with a lot of movement), and about 0.5 s of latency.
 
+## E61 4.6.11 branch: HUD arrows and the 33-minute video fix
+
+This branch adds, for the E60/E61 with CIC 4.6.11 (HmiMain `B1003-500-0947B`), tested on one E61 525xd:
+
+* **Android Auto turn arrows on the factory head-up display** (Google Maps and Waze, road-tested 23.12.2026),
+  opt-in with `hud.txt`. See [docs/HUD.md](docs/HUD.md).
+* **Video timing break after about 33 minutes**: the player opens a new DSP session before the limit, at a quiet
+  moment if possible. See [docs/V4.6.8-PTS.md](docs/V4.6.8-PTS.md).
+* iDrive / MENU / PDC / popup focus fixes: AA no longer covers the PDC or camera view, and returns by itself after it.
+* A maintenance link over a USB-Ethernet adapter ([docs/NET.md](docs/NET.md)), an E61 profile, a DSP patch table for
+  the E61 DSP image, and a build with an open SH4 toolchain (`tools/openplugin/build_plugin.sh`, `tools/open/build_c.sh`).
+* The microphone route merged from upstream (`mic.txt`) is included but did **not** work in this car.
+
 ## Compatibility
 
 * **Only CIC HIGH with CIC software version C1A or C16A.** The plugin calls internal HmiMain
@@ -191,6 +204,9 @@ word is `default` removes that setting. The plugin itself never creates them.
   default left.
 * `gps.txt`: `off` stops sending the CIC position to the phone (it then uses its own
   GPS). Default on: navigation follows the car's dead-reckoning position.
+* `alat.txt` (v4.6.1): media audio latency, `alead_ms [keep_ms [over_ms]]` (default
+  `200 43 64`) or `off` (v4.6 behaviour: 0.37 s ring cushion, 300 ms lead). See
+  `src/cicaalive/alat.h`.
 * `vlead_ms.txt`: video lead in ms (default 50; higher = fewer freezes, more latency).
   **Experimental:** `nopts` or `pts-1` sends video without timestamps once the DSP clock
   runs, so each frame is shown as soon as it is decoded (lowest latency, never skipped).
