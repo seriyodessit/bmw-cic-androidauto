@@ -4,8 +4,9 @@
  * the plugin's buttons (zoom.on / wide.on, later aaaudio.on). */
 #ifndef AAP_PATHS_H
 #define AAP_PATHS_H
-#define AAP_VERSION   "1.1.0"
+#define AAP_VERSION   "4.7.0-e61-j1"
 #define AAP_DIR       "/mnt/hbdebug/aap"            /* HDD: binaries + certificate (installer) */
+#define AAP_PLUGIN_SO "/usr/Hmi/data/ro/Plugins/AAP/AAPlugin.so"   /* as in AAPlugin.manifest */
 #define AAP_LOGS_ON   AAP_DIR "/logs.on"            /* exists = logging enabled */
 #define AAP_LOGDIR    AAP_DIR "/logs"               /* log files (only when enabled) */
 #define AAP_ZOOM_ON   AAP_DIR "/zoom.on"            /* screen mode Fullscreen (Zoom Mode button) */
@@ -53,4 +54,48 @@
 #define AAP_VIDEO_TXT AAP_DIR "/video.txt"          /* "margin_w margin_h [dpi]" asked from the phone */
 #define AAP_DRIVER_TXT AAP_DIR "/driver.txt"        /* "left" (default) or "right": driver seat */
 #define AAP_GPS_TXT   AAP_DIR "/gps.txt"            /* "off": do not send the CIC position to the phone */
+#define AAP_DAYNIGHT_TXT AAP_DIR "/daynight.txt"    /* "day" / "night": fixed AA day/night (upstream-1218) */
+#define AAP_IDR_TXT   AAP_DIR "/idr_s.txt"          /* E61 v3: IDR refresh period in s (3..120), 0 = off; default 10 (v4: 30, v4.1: 0 = off) */
+/* E61 v4: video flow control "K hold_ms guard_ms" (default v4.1: 7 150 3000; v4 was 2 250), or "off" (v3.1: ACK at once).
+ * K = frames the DSP may be behind before the phone's next frame is ACKed, hold_ms = longest
+ * an ACK is held, guard_ms = cicaalive skips to a new IDR if the DSP is that far behind. */
+#define AAP_VFC_TXT   AAP_DIR "/vfc.txt"
+#define AAP_IDRIVE_TXT AAP_DIR "/idrive.txt"        /* E61 v2: "off" = no iDrive -> phone, "invert" = rotary direction swapped */
+/* E61 v3.1: car microphone + Android Auto voice. OPT-IN: only when mic.txt starts with "on".
+ * Tokens after "on" (optional): voice=N (0..3, FACBMIC voice sent to the phone, default 2),
+ * gain=N (1..16, default 1), noreply (assistant answer not played on FABSDS), noroute (no
+ * speech audio connection 0x31: diagnostics only). No file / anything else = v3 behaviour.
+ * v4.6.2-mic (docs/V4.6.2-MIC.md): route=own|cic|auto|none (who builds 0x31; default own =
+ * v3.1, now also at the PTT press), hold (FACBMIC open while AA is shown; implied by cic/auto),
+ * stop=back|search|home|off (2nd PTT press while the assistant runs; default back), dump
+ * (logs on: first 30 s sent to the phone -> logs/mic16k.raw). */
+#define AAP_MIC_TXT   AAP_DIR "/mic.txt"
+#define AAP_MIC_LOG   AAP_LOGDIR "/cicaamic.log"    /* helper "cicaalive mic" (only with logs.on) */
+/* E61 v2 "Fullscreen": the phone draws its UI in 720x270 (8:3, the shape of the 1280x480
+ * screen) in the top-left corner; it is scaled to the whole display with square pixels.
+ * dpi 120 keeps the AA layout at 960x360 dp (the default 720x360 @140 dpi is 823x411 dp). */
+#define AAP_WIDE_MARGIN_H 210
+#define AAP_WIDE_DPI      120
+#define AAP_GEOM_E61_NORMAL {0, 0, 720, 360, 160, 0,  960, 480}   /* centred, CIC menu hidden */
+#define AAP_GEOM_E61_WIDE   {0, 0, 720, 270,   0, 0, 1280, 480}   /* 8:3 UI on the full screen */
+/* Buffered logging (v2): lines are collected in RAM and written by a background thread
+ * at most every AAP_LOG_FLUSH_MS, so a slow HDD write never blocks the HMI, the USB
+ * reader or the DSP feeder. At most AAP_LOG_MAX_PER_S lines per second per component. */
+#define AAP_LOG_FLUSH_MS   2000
+#define AAP_LOG_MAX_PER_S  40
+#define AAP_ALAT_TXT  AAP_DIR "/alat.txt"       /* v4.6.1: media audio latency "alead_ms [keep_ms [over_ms]]" (default 200 43 64) or "off" (= v4.6) */
+#define AAP_DSPDBG_TXT AAP_DIR "/dspdbg.txt"     /* v4.5.2: "N" = DSP debug level N kept all session + classified DSP log (logs ON only); absent = v4.5.1 */
+#define AAP_ANAMORPH_TXT AAP_DIR "/anamorph.txt" /* v4.6.2: "wide" | "normal" [dpi] [par=N]: anamorphic 720x480 UI (needs the matching geom.txt), absent = off */
+#define AAP_VTRIM_TXT AAP_DIR "/vtrim.txt"       /* v4.6.1: "off" or margin ms (20..1000) for the video PTS trim; default 60 */
+#define AAP_VSESS_TXT AAP_DIR "/vsess.txt"       /* v4.6.8: parked tests of the planned DSP session change "off" | "N" s, deleted when read (sesslim.h) */
+/* v4.6-net: aapnetd = USB-Ethernet maintenance link (docs/NET.md). Started once per boot by the
+ * plugin (detached, low priority) when AAP_NETD and AAP_NET_KEY exist and net.txt is not "off". */
+#define AAP_NETD      AAP_DIR "/aapnetd"
+#define AAP_NET_DRV   AAP_DIR "/devn-asix-r1.so"     /* patched devn-asix (AX88772B/C RX fix, md5 fbbea50f...) */
+#define AAP_NET_KEY   AAP_DIR "/net.key"             /* shared secret, 32+ hex chars (stick: AANET.KEY) */
+#define AAP_NET_TXT   AAP_DIR "/net.txt"             /* "off" = plugin does not start aapnetd */
+#define AAP_NET_LOG   AAP_LOGDIR "/aapnetd.log"      /* only while logs.on exists (else RAM ring, LOG command) */
+#define AAP_NET_IP    "192.168.77.1"                 /* CIC side; laptop = 192.168.77.2 */
+#define AAP_NET_MASK  "255.255.255.0"
+#define AAP_NET_PORT  7700
 #endif

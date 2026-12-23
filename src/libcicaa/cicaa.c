@@ -39,21 +39,70 @@ static double now_s(void)
     return ts.tv_sec + ts.tv_nsec / 1e9;
 }
 static double g_t0;
+/* v2: buffered log (see AAP_LOG_FLUSH_MS in aap_paths.h). v1 opened, wrote and closed
+ * cicaa.log on the HDD for every line from the AA session thread, i.e. the thread that
+ * reads USB and pushes video; now a line is only copied into RAM, a small thread writes
+ * it every 2 s. At most AAP_LOG_MAX_PER_S lines per second. */
+#define LBUF 32768
+static char g_lbuf[LBUF];
+static unsigned g_llen, g_ldrop, g_lcnt;
+static long g_lsec;
+static pthread_mutex_t g_lmu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t g_fmu = PTHREAD_MUTEX_INITIALIZER;   /* one writer at a time */
+static volatile int g_lthread;
 static void lg(const char *fmt, ...)
 {
     char line[320];
-    int p, fd;
+    int p;
     va_list ap;
+    struct timespec ts;
     if (!g_logon) return;
     p = snprintf(line, sizeof line, "[%7.2f] ", now_s() - g_t0);
     va_start(ap, fmt);
-    vsnprintf(line + p, sizeof line - p, fmt, ap);
+    vsnprintf(line + p, sizeof line - p - 1, fmt, ap);
     va_end(ap);
-    fd = open(AAP_LOGDIR "/cicaa.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
-    if (fd < 0) return;
-    write(fd, line, strlen(line)); write(fd, "\n", 1); close(fd);
+    p = (int)strlen(line);
+    line[p++] = '\n';
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    pthread_mutex_lock(&g_lmu);
+    if (ts.tv_sec != g_lsec) { g_lsec = ts.tv_sec; g_lcnt = 0; }
+    if (++g_lcnt > AAP_LOG_MAX_PER_S || g_llen + (unsigned)p > LBUF) g_ldrop++;
+    else { memcpy(g_lbuf + g_llen, line, (size_t)p); g_llen += (unsigned)p; }
+    pthread_mutex_unlock(&g_lmu);
 }
-static void st(const char *s) { snprintf(g_status, sizeof g_status, "%s", s); lg("STATUS %s", s); }
+static void lg_flush(void)
+{
+    static char out[LBUF];
+    unsigned n, drop;
+    int fd;
+    pthread_mutex_lock(&g_fmu);
+    pthread_mutex_lock(&g_lmu);
+    n = g_llen; memcpy(out, g_lbuf, n); g_llen = 0; drop = g_ldrop; g_ldrop = 0;
+    pthread_mutex_unlock(&g_lmu);
+    if (n || drop) {
+        fd = open(AAP_LOGDIR "/cicaa.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
+        if (fd >= 0) {
+            if (n) write(fd, out, n);
+            if (drop) { char t[48]; int k = snprintf(t, sizeof t, "(log lines dropped: %u)\n", drop); write(fd, t, (size_t)k); }
+            close(fd);
+        }
+    }
+    pthread_mutex_unlock(&g_fmu);
+}
+static void *log_thread(void *arg)
+{
+    struct timespec t = {AAP_LOG_FLUSH_MS / 1000, (AAP_LOG_FLUSH_MS % 1000) * 1000000L};
+    (void)arg;
+    while (g_lthread) { nanosleep(&t, 0); lg_flush(); }
+    return 0;
+}
+static char g_last_st[128];
+/* status text for the plugin; logged only when it changes */
+static void st(const char *s)
+{
+    snprintf(g_status, sizeof g_status, "%s", s);
+    if (strcmp(g_last_st, s)) { snprintf(g_last_st, sizeof g_last_st, "%s", s); lg("STATUS %s", s); }
+}
 
 int cicaa_entropy(void *d, unsigned char *o, size_t n, size_t *olen)
 {
@@ -97,13 +146,19 @@ static void *worker(void *arg)
     aa_pki_t pki;
     unsigned char *crt, *key;
     size_t cn = 0, kn = 0;
-    char sum[160];
-    int stage;
+    char sum[160], m[64];
+    int stage = 0, attempt;
+    pthread_t lt;
     (void)arg;
     g_t0 = now_s();
     g_logon = access(AAP_LOGS_ON, F_OK) == 0;
     if (g_logon) mkdir(AAP_LOGDIR, 0755);
-    lg("=== libcicaa " AAP_VERSION " ===");
+    g_last_st[0] = 0;
+    if (g_logon) {
+        g_lthread = 1;
+        if (pthread_create(&lt, 0, log_thread, 0) == 0) pthread_detach(lt); else g_lthread = 0;
+    }
+    lg("=== libcicaa " AAP_VERSION " (v4.6.2-rc2 anamorph+mic) ===");
     crt = slurp(AAP_DIR "/hu.crt", &cn);
     key = slurp(AAP_DIR "/hu.key", &kn);
     if (!crt || !key) {
@@ -114,20 +169,36 @@ static void *worker(void *arg)
         return 0;
     }
     pki.crt = crt; pki.crt_len = cn; pki.key = key; pki.key_len = kn; pki.origin = "hu.crt/hu.key";
-    st("Waiting for phone on USB...");
-    /* 30 s instead of 120 s: a Connect without phone used to stay armed for two minutes
-       and then connected by surprise when the phone was plugged in later. */
-    if (aa_usb_open(lg, st, 30, &t) != 0) {
-        snprintf(g_result, sizeof g_result, "no Android Auto phone detected");
-        st("No phone");
-    } else {
+    /* v2: up to 3 attempts per Connect. Car log v1: after a Disconnect the next session
+       stopped at stage 0 in 2 of 3 cases ("USB bulk out timeout (phone not reading)" after
+       a clean AOA switch, "no VERSION_RESPONSE" after V59), and the following Connect
+       worked once. A failed early stage is now retried by itself; aa_usb_open() resets
+       a left-over accessory (V62). */
+    for (attempt = 0; attempt < 3; ++attempt) {
+        if (attempt) {
+            aa_usb_close();
+            snprintf(m, sizeof m, "AA: retry %d/2 (USB reset)", attempt);
+            st(m);
+            sleep(2);
+        } else st("Waiting for phone on USB...");
+        /* 30 s instead of 120 s: a Connect without phone used to stay armed for two minutes
+           and then connected by surprise when the phone was plugged in later. */
+        if (aa_usb_open(lg, st, attempt ? 20 : 30, &t) != 0) {
+            snprintf(g_result, sizeof g_result, "no Android Auto phone detected");
+            st("No phone");
+            break;
+        }
         stage = aa_session(&t, &pki, lg, st, sum, sizeof sum);
         snprintf(g_result, sizeof g_result, "stage %d/7: %s", stage, sum);
         st(stage >= 7 ? "Session ended" : "Session ended with error");
+        if (stage >= 3) break;      /* the phone answered: no blind retry */
+        lg("V62 stage %d -> retry", stage);
     }
     aa_usb_close();
     free(crt); free(key);
     lg("RESULT %s", g_result);
+    g_lthread = 0;
+    lg_flush();
     g_busy = 0;
     return 0;
 }

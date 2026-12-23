@@ -18,6 +18,7 @@
 #define AOA_PID_ACC 0x2d00
 #define AOA_PID_ACC_ADB 0x2d01
 #define APPLE_VID 0x05ac
+#define ASIX_VID 0x0b95   /* v4.6-net: USB-Ethernet adapter (aapnetd) */
 
 #define MAXDEV 32
 static usbd_device_instance_t g_inst[MAXDEV];
@@ -93,20 +94,23 @@ static struct usbd_pipe *open_ctl(struct usbd_device *dev)
     return p;
 }
 
-static int find_inst(int vid_acc_only, usbd_device_instance_t *out)
+#include "aa_usbsel.h"   /* v4.6-net: phone candidate selection + skip list */
+static int g_logged_gen = -1;
+
+static int find_inst(int vid_acc_only, usbd_device_instance_t *out, int now)
 {
     int i, found = 0;
     pthread_mutex_lock(&g_mx);
-    for (i = 0; i < g_ninst && !found; ++i) {
-        usbd_device_instance_t *d = &g_inst[i];
-        unsigned v = d->ident.vendor, p = d->ident.device, c = d->ident.dclass;
-        if (vid_acc_only) {
+    if (vid_acc_only) {
+        for (i = 0; i < g_ninst && !found; ++i) {
+            usbd_device_instance_t *d = &g_inst[i];
+            unsigned v = d->ident.vendor, p = d->ident.device;
             if (v == GOOGLE_VID && (p == AOA_PID_ACC || p == AOA_PID_ACC_ADB) && d->iface == 0) { *out = *d; found = 1; }
-        } else {
-            /* phone candidates: not Apple, not hub/mass storage/HID/audio; MTP/PTP(6), vendor(ff), misc(0) */
-            if (v != APPLE_VID && c != 0x09 && c != 0x08 && c != 0x03 && c != 0x01 &&
-                (c == 0x06 || c == 0xff || c == 0x00 || c == 0xef) && d->iface == 0) { *out = *d; found = 1; }
         }
+    } else {
+        int log = g_gen != g_logged_gen;   /* list every device once per bus change */
+        g_logged_gen = g_gen;
+        found = pick_phone(g_inst, g_ninst, now, log, out);
     }
     pthread_mutex_unlock(&g_mx);
     return found;
@@ -245,6 +249,31 @@ static int t_recv(void *ctx, unsigned char *b, int n, int timeout_ms)
     return (int)got;
 }
 
+/* V62: wait until the device list changed (REMOVE/INSERT) and a device is there again */
+static int wait_change(int ms)
+{
+    int g0, g, n, waited = 0, changed = 0;
+    pthread_mutex_lock(&g_mx); g0 = g_gen; pthread_mutex_unlock(&g_mx);
+    while (waited < ms) {
+        usleep(100000); waited += 100;
+        pthread_mutex_lock(&g_mx); g = g_gen; n = g_ninst; pthread_mutex_unlock(&g_mx);
+        if (g != g0) changed = 1;
+        if (changed && n > 0) { usleep(500000); return 1; }   /* let all interfaces arrive */
+    }
+    return changed;
+}
+static int usb_reset(usbd_device_instance_t *in)
+{
+    struct usbd_device *dev = 0;
+    int rc = usbd_attach(g_conn, in, 0, &dev);
+    if (rc) { LG("V62 reset: attach rc=%d", rc); return -1; }
+    rc = usbd_reset_device(dev);
+    LG("V62 USB port reset vid=%04x pid=%04x rc=%d", (unsigned)in->ident.vendor, (unsigned)in->ident.device, rc);
+    usbd_detach(dev);
+    if (rc) return -1;
+    return wait_change(6000) ? 0 : -1;
+}
+
 int aa_usb_open(aa_log_fn lg, aa_status_fn st, int wait_s, aa_transport_t *t)
 {
     usbd_funcs_t funcs = {_USBDI_NFUNCS, ins, rem, 0};
@@ -253,8 +282,9 @@ int aa_usb_open(aa_log_fn lg, aa_status_fn st, int wait_s, aa_transport_t *t)
     usbd_connect_parm_t cp;
     usbd_hcd_info_t hi;
     usbd_device_instance_t in;
-    int rc, s, switched = 0;
+    int rc, s, switched = 0, reset_done = 0;
     LG = lg;
+    g_nskip = 0; g_logged_gen = -1;   /* v4.6-net: candidate bookkeeping is per connection attempt */
     memset(&cp, 0, sizeof cp);
     cp.vusb = USB_VERSION; cp.vusbd = USBD_VERSION;
     cp.ident = &any; cp.funcs = &funcs; cp.connect_wait = USBD_CONNECT_WAIT;
@@ -266,17 +296,25 @@ int aa_usb_open(aa_log_fn lg, aa_status_fn st, int wait_s, aa_transport_t *t)
         lg("USB hcd ctrl=%.8s caps=0x%x ndev=%d", hi.controller, (unsigned)hi.capabilities, hi.ndev);
     sleep(2);   /* let existing devices be reported */
     for (s = 0; s < wait_s; ++s) {
-        if (find_inst(1, &in)) {
+        if (find_inst(1, &in, s)) {
+            if (!switched && !reset_done) {
+                /* V62: already in accessory mode before we switched it = left over from the
+                   previous session (Disconnect, AA stopped on the phone, or a failed attempt);
+                   the phone's AA is not listening on it any more. Car log v1 (E61, Samsung):
+                   the V59 way (AOA START again + 8 s) never produced a re-enumeration (no
+                   USB REMOVE) and worked in 1 of 2 tries; the user had to re-plug. A USB
+                   port reset (GUESSED to act like a re-plug for the phone; usbd_reset_device
+                   itself is proven) makes it re-enumerate: it comes back either as MTP
+                   (-> normal AOA switch below) or as accessory (-> V59 restart as before). */
+                reset_done = 1;
+                if (usb_reset(&in) == 0) continue;
+                lg("V62 no re-enumeration after reset");
+            }
             if (!switched) {
-                /* Already in accessory mode before we switched it: left over from the previous
-                   session (Disconnect, or AA stopped on the phone) and the phone's AA is not
-                   listening any more. Car test (Pixel 4a): AA starts again only after a new AOA
-                   START and a long pause; attaching right away failed until the cable was
-                   re-plugged. Once per open. */
-                lg("V59 accessory already active -> AOA restart, wait 8 s");
+                lg("V59 accessory still active -> AOA restart, wait for re-enumeration (max 8 s)");
                 rc = aoa_switch(&in);
                 switched = 1;
-                if (rc > 0) { sleep(8); continue; }
+                if (rc > 0) { wait_change(8000); sleep(1); continue; }
             }
             lg("USB accessory present vid=%04x pid=%04x", (unsigned)in.ident.vendor, (unsigned)in.ident.device);
             st("AA: AOA accessory detected");
@@ -287,11 +325,14 @@ int aa_usb_open(aa_log_fn lg, aa_status_fn st, int wait_s, aa_transport_t *t)
             }
             return -3;
         }
-        if (!switched && find_inst(0, &in)) {
+        if (!switched && find_inst(0, &in, s)) {
             st("AA: phone detected, switching to AOA");
             rc = aoa_switch(&in);
             if (rc > 0) switched = 1;
-            else if (rc == -2) { lg("USB device is not AOA capable (vid=%04x)", (unsigned)in.ident.vendor); }
+            else {
+                if (rc == -2) lg("USB device is not AOA capable (vid=%04x)", (unsigned)in.ident.vendor);
+                skip_add(&in, s, 15);   /* v4.6-net: try the other candidates first */
+            }
         }
         if (s % 10 == 0) {
             char m[64];

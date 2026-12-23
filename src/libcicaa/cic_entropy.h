@@ -11,8 +11,10 @@
 #include <sched.h>
 #ifndef CICTLS_HOST_TEST
 #ifndef CICAA_HOST_TEST
+#ifndef CIC_NO_CLOCKCYCLES   /* open toolchain: QNX's inline ClockCycles() is not available (see tools/open/NOTES_A.md) */
 #include <sys/neutrino.h>
 #define CIC_CYCLES() ((unsigned long long)ClockCycles())
+#endif
 #endif
 #endif
 #ifndef CIC_CYCLES

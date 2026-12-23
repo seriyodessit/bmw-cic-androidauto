@@ -1,0 +1,125 @@
+#!/bin/ksh
+# Staged update for the E61 CIC, run by aapnetd (RUN-STAGED) as "ksh staged/update.sh <staged dir>".
+# Built by tools/mk_update.sh (@VERSION@). Same install steps as the stick installer (AARUN.sh):
+#  HDD /mnt/hbdebug/aap: copy -> verify -> atomic rename -> verify, only files that differ;
+#  flash plugin /mnt/EFS_RO/Hmi/data/ro/Plugins/AAP: all three files, free-space check,
+#  EFS_RO remounted rw only for the copy and set back to ro right after.
+#  dspload changed -> the patched DSP image is rebuilt from the car's own copy (as the installer).
+# It never reboots: it prints REBOOT_NEEDED=1 and the client calls REBOOT.
+# Each staged file's sha256 was checked by aapnetd when it was uploaded.
+PATH=/bin:/usr/bin:/sbin:/usr/sbin:/opt/bin:/mnt/EFS_RO/opt/bin:/mnt/EFS_RO/bin:/proc/boot
+export PATH
+umask 022
+S=${1:-/mnt/hbdebug/aap/staged}
+DIR=/mnt/hbdebug/aap
+PLUG=/mnt/EFS_RO/Hmi/data/ro/Plugins
+TARGET="$PLUG/AAP"
+EFS=/mnt/EFS_RO
+echo "UPDATE @VERSION@ from $S"
+flush() { sync 2>/dev/null; }
+# staged/ is emptied after every run (success or abort), except update.sh (still being read by
+# ksh) and update.log (the reply): aapnetd has no DELETE, so a later run-staged with fewer files
+# must not install files left over from an older update (rc2 review fix).
+clean() {
+ case "$S" in */aap/staged) ;; *) echo "STAGED_NOT_CLEANED $S"; return;; esac
+ for X in "$S"/*; do case "${X##*/}" in update.sh|update.log|"*") ;; *) rm -f "$X";; esac; done
+ echo "STAGED_CLEANED"
+}
+die() { echo "ABORT $1"; clean; flush; echo "RESULT CHANGED=$CHANGED REBOOT_NEEDED=$NEED"; exit $2; }
+mkd() { [ -d "$1" ] && return 0; mkd "${1%/*}" || return 1; mkdir "$1"; }
+CHANGED=0; NEED=0
+# helper (byte compare): the staged dspload if there is one, else the installed one, from RAM
+V=/tmp/aap_upd_dspload
+if [ -f "$S/dspload" ]; then cp "$S/dspload" "$V" && chmod 755 "$V" || die NO_HELPER 81
+else cp "$DIR/dspload" "$V" && chmod 755 "$V" || die NO_HELPER 81; fi
+"$V" verify "$V" "$V" || die HELPER_DOES_NOT_RUN 81
+inst() {
+ if "$V" verify "$2" "$1"; then echo "SAME $2"; return 0; fi
+ cp "$1" "$2.new" || { echo "CP_FAIL $2"; return 1; }
+ "$V" verify "$2.new" "$1" || { echo "VERIFY_FAIL $2"; rm -f "$2.new"; return 1; }
+ chmod "$3" "$2.new"
+ mv -f "$2.new" "$2" || { echo "MV_FAIL $2"; return 1; }
+ "$V" verify "$2" "$1" || { echo "FINAL_FAIL $2"; return 1; }
+ echo "INSTALLED $2"; CHANGED=1
+ case "$2" in *cicaalive) ;; *) NEED=1;; esac
+}
+freekb() {
+ P=0
+ for X in $(df -k "$1" 2>/dev/null); do
+  case "$X" in *%) case "$P" in ''|*[!0-9]*) ;; *) echo "$P"; return;; esac;; esac
+  P=$X
+ done
+ echo 0
+}
+sizeb() { set -- $(ls -l "$1" 2>/dev/null); echo "${5:-0}"; }
+
+echo "== HDD files"
+DSPCHG=0
+[ -f "$S/dspload" ] && ! "$V" verify "$DIR/dspload" "$S/dspload" && DSPCHG=1
+for F in libcicaa.so:644 cicaalive:755 dspload:755 aapnetd:755 devn-asix-r1.so:644 hu.crt:600 hu.key:600; do
+ N=${F%%:*}; M=${F##*:}
+ [ -f "$S/$N" ] || continue
+ inst "$S/$N" "$DIR/$N" $M || die "HDD_$N" 82
+done
+if [ "$DSPCHG" = 1 ]; then
+ "$DIR/dspload" patch /tmp/aap_dsp.bin || die DSP_PATCH_FAILED_UNKNOWN_DSP_IMAGE 83
+ inst /tmp/aap_dsp.bin "$DIR/dvd_dm642_aa.bin" 644 || die DSP 83
+ rm -f /tmp/aap_dsp.bin
+fi
+echo "== settings"
+# same names as the stick installer; a staged file whose first word is "default" removes the setting
+for N in geom keymap vlead_ms video driver gps idrive idr_s mic vfc vflush dspdbg net vtrim vsess alat anamorph nav hud; do
+ F="$S/$N.txt"
+ [ -f "$F" ] || continue
+ read W1 < "$F"
+ case "$W1" in
+ default*) rm -f "$DIR/$N.txt"; echo "SETTING_REMOVED $N.txt"; CHANGED=1; continue;;
+ esac
+ if "$V" verify "$DIR/$N.txt" "$F"; then echo "SETTING_SAME $N.txt"
+ else cp "$F" "$DIR/$N.txt" && echo "SETTING_INSTALLED $N.txt: $W1"; CHANGED=1; NEED=1; fi
+done
+
+echo "== flash plugin"
+NP=0
+for X in so xml manifest; do [ -f "$S/AAPlugin.$X" ] && NP=$((NP + 1)); done
+if [ "$NP" = 0 ]; then
+ echo "PLUGIN_NOT_IN_UPDATE"
+elif [ "$NP" != 3 ]; then
+ die PLUGIN_NEEDS_ALL_THREE_FILES 87
+else
+ PCHG=0
+ for X in so xml manifest; do "$V" verify "$TARGET/AAPlugin.$X" "$S/AAPlugin.$X" || PCHG=1; done
+ if [ "$PCHG" = 0 ]; then
+  echo PLUGIN_SAME
+ else
+  NEEDKB=0
+  for X in so xml manifest; do NEEDKB=$((NEEDKB + $(sizeb "$S/AAPlugin.$X") / 1024 + 1)); done
+  FREE=$(freekb $EFS)
+  echo "EFS_RO free ${FREE} KB, plugin needs ${NEEDKB} KB (+1024 KB margin)"
+  [ "$FREE" -ge $((NEEDKB + 1024)) ] || die EFS_RO_TOO_FULL_NO_CHANGE 88
+  flush
+  mount -uw $EFS || mount -u -w /dev/fs0p3 $EFS || die REMOUNT_RW_FAIL_NO_CHANGE 85
+  OK=1
+  mkd "$TARGET" || OK=0
+  for X in so xml manifest; do
+   [ "$OK" = 1 ] || break
+   cp "$S/AAPlugin.$X" "$TARGET/.AAPlugin.$X.new" && "$V" verify "$TARGET/.AAPlugin.$X.new" "$S/AAPlugin.$X" || OK=0
+  done
+  if [ "$OK" = 1 ]; then
+   for X in so xml manifest; do
+    chmod 555 "$TARGET/.AAPlugin.$X.new"
+    mv -f "$TARGET/.AAPlugin.$X.new" "$TARGET/AAPlugin.$X" && "$V" verify "$TARGET/AAPlugin.$X" "$S/AAPlugin.$X" || OK=0
+   done
+  fi
+  rm -f "$TARGET"/.AAPlugin.*.new
+  flush; mount -ur $EFS || mount -u -r /dev/fs0p3 $EFS; flush
+  if [ "$OK" != 1 ]; then echo "PLUGIN_WRITE_FAILED"; ls -l "$TARGET"; die PLUGIN 86; fi
+  echo PLUGIN_INSTALLED; CHANGED=1; NEED=1
+ fi
+fi
+echo "== after"; ls -l "$TARGET" "$DIR" 2>&1
+rm -f "$V"
+clean
+flush
+echo "RESULT CHANGED=$CHANGED REBOOT_NEEDED=$NEED"
+exit 0

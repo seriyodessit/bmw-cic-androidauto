@@ -82,7 +82,10 @@ corchetes, el commit. Los apartados marcados *(PR #4)* están en la rama
   IDR de cicaalive respondido en `input_drain()` (<100 ms) [c922f44].
 
 ## 7. Micrófono, voz de AA y tecla de voz (E9x LCI, software C16A)
-Nada de este apartado está implementado en el código de este repo. Son datos de un E9x LCI con
+*E61 4.6.11 (v3.1, tag e61-v3.1)*: implementado como opción (mic.txt "on"), con los valores
+de ese firmware comprobados estáticamente (FACBMIC a 11025 Hz, ver
+tools/openplugin/check_mic.py); sin probar todavía en el coche. Para los demás firmwares:
+nada de este apartado está implementado en el código de este repo. Son datos de un E9x LCI con
 software C16A, probados en el coche con un módulo aparte cargado en HmiMain (compilado fuera de
 este repo con GCC para SH4). Las direcciones marcadas *C16A* son de ese HmiMain
 (`B1103-500-1048A Build 43`); las demás son las de 9283417A que ya usa el plugin.

@@ -28,6 +28,22 @@
  * froze until N more frames had arrived (tilting the controller "helped" because it
  * produces new frames). With the counter store removed a late frame is simply shown
  * late and the next frames are shown normally.
+ *
+ * Second table (port to CIC E61 firmware 4.6.11, LxH_E_I09471A_CL34325_ece):
+ * dvd_dm642.bin 2026684 bytes, an older DSP build. Selected only when the size AND
+ * the CRC32 of the whole file match (stock 0x848a9de7, or 0xd157ce3a = already
+ * patched, i.e. the RAM link is active), so an unknown image is never patched.
+ *   file 0x065874: 0x02016829 -> 0x02019029  same width check 720 -> 800
+ *                                            ("mvk 0x2d0,a4" at 0x81ee5b40, followed by
+ *                                            "mvk 0x240,b31" height 576 and cmpgt)
+ *   file 0x18dd9c: 0x02801728 -> 0x028019a8  same SPS width_in_mbs limit 46 -> 51
+ *                                            ("mvk 0x2e,a5" at 0x8194548c, between the
+ *                                            mbs product and the 0x654 = 1620 = 45*36 check)
+ *   file 0x05d0b8: 0x00140274 -> 0x00000000  same skip counter: "stw a0,*a5" at
+ *                                            0x81edd384 (a5 = 0x818c159c), the store right
+ *                                            before printf "Skip %d frames (skipped=%d)";
+ *                                            p-bit was 0, so NOP with p-bit 0.
+ * Verified by disassembly of the user's image (tools/stick/dsp_patch_check.py).
  * Output only to stdout. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -52,6 +68,30 @@ static const struct { long off; unsigned old_w, new_w; } kPatch[] = {
     { 0x09ba68L, 0x000c0275u, 0x00000001u },   /* no frame dropping after a late frame */
 };
 #define NPATCH ((int)(sizeof kPatch / sizeof kPatch[0]))
+
+/* E61 4.6.11 image: only with exact size + CRC32 (see header). */
+#define IMG2_SIZE        2026684L
+#define IMG2_CRC_STOCK   0x848a9de7u
+#define IMG2_CRC_PATCHED 0xd157ce3au
+static const struct { long off; unsigned old_w, new_w; } kPatch2[] = {
+    { 0x065874L, 0x02016829u, 0x02019029u },   /* width 720 -> 800 */
+    { 0x18dd9cL, 0x02801728u, 0x028019a8u },   /* SPS width_in_mbs 46 -> 51 */
+    { 0x05d0b8L, 0x00140274u, 0x00000000u },   /* no frame dropping after a late frame */
+};
+#define NPATCH2 ((int)(sizeof kPatch2 / sizeof kPatch2[0]))
+
+static unsigned crc32_buf(const unsigned char *p, long n)
+{
+    static unsigned t[256]; static int init;
+    unsigned c; long i; int k;
+    if (!init) {
+        for (i = 0; i < 256; i++) { c = (unsigned)i; for (k = 0; k < 8; k++) c = c & 1 ? 0xedb88320u ^ (c >> 1) : c >> 1; t[i] = c; }
+        init = 1;
+    }
+    c = 0xffffffffu;
+    for (i = 0; i < n; i++) c = t[(c ^ p[i]) & 0xff] ^ (c >> 8);
+    return c ^ 0xffffffffu;
+}
 
 static int dsp_reboot(void)
 {
@@ -91,15 +131,28 @@ static int patch(const char *out)
     fd = open(ORIG, O_RDONLY);
     if (fd < 0) { printf("PATCH open %s err=%d\n", ORIG, errno); return 1; }
     n = lseek(fd, 0, SEEK_END); lseek(fd, 0, SEEK_SET);
-    if (n != IMG_SIZE) { printf("PATCH unknown DSP image size %ld (want %ld)\n", n, IMG_SIZE); close(fd); return 1; }
+    if (n != IMG_SIZE && n != IMG2_SIZE) { printf("PATCH unknown DSP image size %ld (want %ld or %ld)\n", n, IMG_SIZE, IMG2_SIZE); close(fd); return 1; }
     img = malloc(n);
     if (!img || read(fd, img, n) != n) { printf("PATCH read failed\n"); close(fd); free(img); return 1; }
     close(fd);
-    for (i = 0; i < NPATCH; i++) {
-        unsigned w = be32(img + kPatch[i].off);
-        if (w == kPatch[i].new_w) continue;          /* already patched (source was an older patched copy) */
-        if (w != kPatch[i].old_w) { printf("PATCH unknown DSP image (0x%lx = 0x%08x)\n", kPatch[i].off, w); free(img); return 1; }
-        put_be32(img + kPatch[i].off, kPatch[i].new_w);
+    if (n == IMG_SIZE) {
+        for (i = 0; i < NPATCH; i++) {
+            unsigned w = be32(img + kPatch[i].off);
+            if (w == kPatch[i].new_w) continue;          /* already patched (source was an older patched copy) */
+            if (w != kPatch[i].old_w) { printf("PATCH unknown DSP image (0x%lx = 0x%08x)\n", kPatch[i].off, w); free(img); return 1; }
+            put_be32(img + kPatch[i].off, kPatch[i].new_w);
+        }
+    } else {
+        unsigned crc = crc32_buf(img, n);
+        printf("PATCH image2 crc32=0x%08x\n", crc);
+        if (crc != IMG2_CRC_STOCK && crc != IMG2_CRC_PATCHED) { printf("PATCH unknown DSP image (crc32 0x%08x)\n", crc); free(img); return 1; }
+        for (i = 0; i < NPATCH2; i++) {
+            unsigned w = be32(img + kPatch2[i].off);
+            if (w == kPatch2[i].new_w) continue;
+            if (w != kPatch2[i].old_w) { printf("PATCH unknown DSP image (0x%lx = 0x%08x)\n", kPatch2[i].off, w); free(img); return 1; }
+            put_be32(img + kPatch2[i].off, kPatch2[i].new_w);
+        }
+        if (crc32_buf(img, n) != IMG2_CRC_PATCHED) { printf("PATCH result crc mismatch\n"); free(img); return 1; }
     }
     /* Written in place: /tmp on the CIC is shmem, where rename() fails with
        EXDEV (err=18). The installer verifies and atomically installs the result. */
@@ -135,6 +188,10 @@ int main(int argc, char **argv)
         rc = pathmgr_symlink(argv[2], ORIG);
         printf("DSP_LINK rc=%d errno=%d\n", rc, rc ? errno : 0);
         if (rc) return 4;
+        return dsp_reboot();
+    }
+    if (!strcmp(mode, "reset") && argc > 2) {   /* v4.1: cicaalive after a DSP stall; only with the patch linked */
+        if (linked(argv[2])) { printf("DSP_NOT_LINKED\n"); return 5; }
         return dsp_reboot();
     }
     if (!strcmp(mode, "off")) {

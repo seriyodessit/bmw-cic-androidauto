@@ -45,7 +45,7 @@ int av_open(aa_log_fn log,unsigned w,unsigned h) {
  if(log)log("V13 adapter OPEN %ux%u: Annex-B -> avcC / length4, max queue=%u",w,h,AV_SLOTS);
  return 0;
 }
-int av_push(int id,const unsigned char *in,size_t n) {
+int av_push(int id,const unsigned char *in,size_t n,uint32_t seq) {
  unsigned char tsps[AV_PARAM],tpps[AV_PARAM]; size_t sn,pn,off,prefix,pos,next,np,len,total=0;
  uint64_t pts=0; int changed=0,saw_params=0,vcl=0,idr=0,rc=-1; av_packet config={0},frame={0};
  if(!in || (id!=0 && id!=1) || n>AV_LIMIT) return -1;
@@ -88,7 +88,7 @@ int av_push(int id,const unsigned char *in,size_t n) {
   memcpy(config.data+11+sn,tpps,pn);
  }
  if(vcl) {
-  size_t used=0;frame.size=total;frame.data=malloc(total);if(!frame.data)goto done;frame.kind=AV_FRAME;frame.pts=pts;
+  size_t used=0;frame.size=total;frame.data=malloc(total);if(!frame.data)goto done;frame.kind=AV_FRAME;frame.pts=pts;frame.seq=seq;
   pos=startcode(in,n,0,&prefix);
   while(pos<n) {
    size_t begin=pos+prefix;unsigned type=in[begin]&31;

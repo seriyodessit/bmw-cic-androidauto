@@ -131,17 +131,12 @@ static void audio_discovery(pb_t *sd)
         pb_u(&ch,1,7);pb_msg(&ch,5,&sub);pb_msg(sd,1,&ch);
     }
 }
-/* Discovery permits startup; native capture is still unavailable. Never send
- * fabricated samples or claim an open succeeded without a capture backend. */
+/* Microphone channel 7: v3.1 aa_micpump.h (mic.txt "on"); without mic.txt the answer is
+ * the v3 one (open refused, nothing captured or fabricated). */
+static int mic_dispatch(aa_t *a,int id,const unsigned char *b,size_t n);
 static int microphone_dispatch(aa_t *a,int id,const unsigned char *b,size_t n)
 {
-    unsigned long open;int present;pb_t r;
-    if(id!=0x8005) return 0;
-    if(audio_uint(b,n,1,&open,&present) || open>1) return 1;
-    if(!open) {a->lg("AA microphone CLOSE (no native capture)");return 0;}
-    memset(&r,0,sizeof r);pb_u(&r,1,0);pb_u(&r,2,1);
-    a->lg("AA microphone OPEN unavailable: native capture not implemented");
-    return send_msg(a,7,0,0x8006,r.b,r.n)!=0;
+    return mic_dispatch(a,id,b,n);
 }
 static int audio_open(aa_t *a,int ch)
 {
@@ -166,6 +161,46 @@ static int audio_open(aa_t *a,int ch)
           );
     return 0;
 }
+/* v4.6.1: media/speech/system audio arrival stats, one "V4.6.1 AIN" line per 5 s per channel.
+ * Proven (car logs 20261130b): every media AU is ACKed here at once (max_unacked 1 in
+ * AV_SETUP_RESP), and the phone sends exactly at real-time pace (234 AUs / 5 s). So the phone
+ * is not held back by us; what this line shows: gaps between AUs (USB/phone jitter the DSP
+ * lead must cover) and the phone timestamp transit (arrival - stamp, minus its session minimum):
+ * a growing transit = audio queued on the phone/USB side. */
+static struct {
+    unsigned long n, bytes, gap_max_us, tr_sum_us, tr_max_us, n_tr;
+    unsigned long long last, t0; long long tr_min; int tr_init;
+} g_ain[3];
+static unsigned long long ain_us(void)
+{
+    struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
+    return (unsigned long long)t.tv_sec * 1000000ULL + (unsigned long long)t.tv_nsec / 1000ULL;
+}
+static void ain_reset(int c) { memset(&g_ain[c], 0, sizeof g_ain[c]); }
+static void ain_msg(aa_t *a, int ch, int id, const unsigned char *b, size_t n)
+{
+    int c = ch - 4; unsigned long long now = ain_us();
+    if (c < 0 || c > 2) return;
+    if (!g_ain[c].t0) g_ain[c].t0 = now;
+    if (g_ain[c].last && now - g_ain[c].last > g_ain[c].gap_max_us) g_ain[c].gap_max_us = (unsigned long)(now - g_ain[c].last);
+    g_ain[c].last = now; g_ain[c].n++; g_ain[c].bytes += (unsigned long)n;
+    if (id == AV_MEDIA_TS && n >= 8) {
+        unsigned long long ts = 0; int j; long long d, tr;
+        for (j = 0; j < 8; j++) ts = (ts << 8) | b[j];
+        d = (long long)(now - ts);
+        if (!g_ain[c].tr_init || d < g_ain[c].tr_min) { g_ain[c].tr_min = d; g_ain[c].tr_init = 1; }
+        tr = d - g_ain[c].tr_min;
+        if (tr >= 0 && tr < 60000000LL) { g_ain[c].tr_sum_us += (unsigned long)tr; g_ain[c].n_tr++;
+            if ((unsigned long)tr > g_ain[c].tr_max_us) g_ain[c].tr_max_us = (unsigned long)tr; }
+    }
+    if (now - g_ain[c].t0 >= 5000000ULL) {
+        a->lg("V4.6.1 AIN ch=%d msgs=%lu/5s kB=%lu gap max=%lu ms | phone transit avg=%lu max=%lu ms (ts msgs %lu)",
+              ch, g_ain[c].n, g_ain[c].bytes / 1024, g_ain[c].gap_max_us / 1000,
+              g_ain[c].n_tr ? g_ain[c].tr_sum_us / g_ain[c].n_tr / 1000 : 0, g_ain[c].tr_max_us / 1000, g_ain[c].n_tr);
+        g_ain[c].n = g_ain[c].bytes = g_ain[c].gap_max_us = g_ain[c].tr_sum_us = g_ain[c].tr_max_us = g_ain[c].n_tr = 0;
+        g_ain[c].t0 = now;
+    }
+}
 /* Returns 1 on transport/sink/protocol failure, to end session cleanly. */
 static int audio_dispatch(aa_t *a,int ch,int id,const unsigned char *b,size_t n)
 {
@@ -186,7 +221,7 @@ static int audio_dispatch(aa_t *a,int ch,int id,const unsigned char *b,size_t n)
            audio_uint(b,n,2,&cfg,&has)) {
             a->lg("AA audio invalid start ch=%d",ch);return 1;
         }
-        s->session=session;s->active=1;
+        s->session=session;s->active=1;ain_reset(ch-4);
 #ifndef CICAA_HOST_TEST
         if(g_aring){if(ch==4) g_aring->codec0=g_aac?2:1; g_aring->gen[ch-4]++;g_aring->active[ch-4]=1;}
 #endif
@@ -204,6 +239,7 @@ static int audio_dispatch(aa_t *a,int ch,int id,const unsigned char *b,size_t n)
             a->lg("AA audio malformed PCM ch=%d len=%u",ch,(unsigned)n);return 1;
         }
         count=n-off;
+        ain_msg(a,ch,id,b,n);
 #ifdef CICAA_HOST_TEST
         if(count>AA_AUDIO_LIMIT-s->captured) count=AA_AUDIO_LIMIT-s->captured;
         while(done<count) {
