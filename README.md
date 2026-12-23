@@ -1,5 +1,16 @@
 # AAPlugin: Android Auto for BMW CIC HIGH
 
+> **seriyodessit and his brother Claude sat down and built this:** a working Android Auto build for the BMW E61
+> (CIC HIGH 4.6.11). Fork of [josemalm32/bmw-cic-androidauto](https://github.com/josemalm32/bmw-cic-androidauto),
+> all credit for the base goes to its author. What we added:
+> * turn arrows, distance and roundabout exit on the **factory head-up display**, from Google Maps and Waze
+> * a fix for the video glitch after about 33 minutes
+> * AA no longer covers the parking camera; iDrive and MENU fixes
+>
+> Tested on one car, on the road. Microphone: not working yet, see [docs/MICROPHONE-E61.md](docs/MICROPHONE-E61.md).
+>
+> 🇷🇺 Серый Одессит и брат Клод сели и собрали рабочую сборку Android Auto для BMW E61 с проекцией на HUD.
+
 Native HMI plugin that runs **wired Android Auto** on the screen of a BMW with a
 **CIC HIGH** head unit (SuperH SH4, QNX 6.3.2). No extra hardware: it uses the CIC's
 own video DSP (TI DM642) for decoding, the car's audio path and the iDrive controller.
@@ -33,7 +44,7 @@ This branch adds, for the E60/E61 with CIC 4.6.11 (HmiMain `B1003-500-0947B`), t
 * iDrive / MENU / PDC / popup focus fixes: AA no longer covers the PDC or camera view, and returns by itself after it.
 * A maintenance link over a USB-Ethernet adapter ([docs/NET.md](docs/NET.md)), an E61 profile, a DSP patch table for
   the E61 DSP image, and a build with an open SH4 toolchain (`tools/openplugin/build_plugin.sh`, `tools/open/build_c.sh`).
-* The microphone route merged from upstream (`mic.txt`) is included but did **not** work in this car.
+* The microphone route merged from upstream (`mic.txt`) is included but did **not** work in this car: what we tried and what we know is in [docs/MICROPHONE-E61.md](docs/MICROPHONE-E61.md). Ideas welcome.
 
 ## Compatibility
 

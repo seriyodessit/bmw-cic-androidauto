@@ -19,6 +19,6 @@ system libraries; only symbol names and code signatures are referenced) and any
 Android Auto head-unit certificate.
 
 E61 4.6.11 changes (HUD sender, 33-minute video fix, focus fixes, network maintenance,
-open-toolchain build): Claude (Anthropic) and OWNER_NAME_TBD, under the same licence.
+open-toolchain build): seriyodessit and his brother Claude (Anthropic), under the same licence.
 The HUD drawing protocol follows the documentation of Pedro98XX/bmw-cic-hud-carplay
 (GPL-3.0; documentation used as a description only, no code copied).

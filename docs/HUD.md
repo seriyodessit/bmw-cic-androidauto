@@ -11,7 +11,8 @@ It works with any navigation app that sends standard Android Auto navigation sta
 | Car | **one** BMW E61 525xd with factory HUD |
 | Head unit | CIC HIGH, software 4.6.11, HmiMain `B1003-500-0947B` (Build 51) |
 | Apps | Google Maps and Waze, on the road on 23.12.2026 |
-| Seen working | arrows for turns, slight and sharp turns, U-turn, roundabouts with exit number, distance, destination; route start ("block, 0 m" standing, arrows once moving); blank when the route stops, when AA leaves the screen and at unplug; car warnings (e.g. fuel reserve) are shown over our arrow as usual |
+| Seen working on the road | turn arrows with distance (Google Maps and Waze), roundabout with exit number, route start (a block and "0 m" while standing, arrows once moving); car warnings (e.g. fuel reserve) are shown over our arrow as usual |
+| Drawn by the code, not yet seen on the road | slight and sharp turns, U-turns, destination, blanking at route end / AA exit / unplug (checked parked on 22.12 and in host tests) |
 | Reverse / PDC | AA stayed off the PDC view (owner's report) |
 
 **Not verified:**
@@ -69,4 +70,4 @@ Technical details, addresses and open risks: [HUD-0947B.md](HUD-0947B.md) and [H
   [JayJay3071/nbt-android-auto](https://github.com/JayJay3071/nbt-android-auto). Only their documentation was used as a
   description of the protocol; no code was copied (their code is GPL-3.0). The arrow shapes here are drawn by our own code.
 - Android Auto plugin: [josemalm32/bmw-cic-androidauto](https://github.com/josemalm32/bmw-cic-androidauto) and its contributors.
-- E61 port, HUD sender, 33-minute video fix: Claude (Anthropic) and the car's owner (OWNER_NAME_TBD).
+- E61 port, HUD sender, 33-minute video fix: Claude (Anthropic) and seriyodessit.
